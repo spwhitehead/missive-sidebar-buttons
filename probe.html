@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Missive panel probe</title>
+  <style>
+    :root { color-scheme: light dark; font: 13px system-ui, sans-serif }
+    body { margin: 0 }
+    main { position: fixed; inset: 0; display: flex; flex-direction: column }
+    header { padding: 8px; border-bottom: 1px solid #8886 }
+    strong { display: block; font: bold 24px monospace; color: #08796b }
+    button { float: right; padding: 5px 10px }
+    #warning { color: #b34709 }
+    ol { margin: 0; padding: 4px 8px; overflow: auto; font: 12px/1.45 monospace; list-style: none }
+    li { display: grid; grid-template-columns: auto 1fr; gap: 6px; overflow-wrap: anywhere }
+    time, .old { color: #737373 }
+    @media (prefers-color-scheme: dark) {
+      strong { color: #6de1cc }
+      time, .old { color: #aaa }
+      #warning { color: #ffb875 }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <button type="button">Clear</button>
+      Page instance
+      <strong></strong>
+      <div id="missing" hidden>Open this inside Missive</div>
+      <div id="warning" hidden>Storage unavailable. History may be lost.</div>
+    </header>
+    <ol aria-label="Events, newest first"></ol>
+  </main>
+  <script src="https://integrations.missiveapp.com/missive.js"></script>
+  <script>
+    'use strict';
+    const instance = crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0');
+    document.querySelector('strong').textContent = instance;
+    const panel = document.querySelector('main');
+    const list = document.querySelector('ol');
+    const key = 'probe-log';
+    const limit = 40;
+    let entries = [];
+
+    function storageWarning() {
+      document.querySelector('#warning').hidden = false;
+    }
+
+    function render({ id, stamp, message }) {
+      const row = document.createElement('li');
+      const time = document.createElement('time');
+      time.textContent = stamp;
+      const detail = document.createElement('span');
+      if (id !== instance) {
+        row.className = 'old';
+        detail.textContent = '[' + id + '] ';
+      }
+      detail.append(message);
+      row.append(time, detail);
+      list.prepend(row);
+      if (list.childElementCount > limit) list.lastElementChild.remove();
+    }
+
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) || '[]');
+      entries = saved.filter(entry => entry && ['id', 'stamp', 'message'].every(
+        field => typeof entry[field] === 'string'
+      )).slice(0, limit);
+      entries.slice().reverse().forEach(render);
+    } catch {
+      storageWarning();
+    }
+
+    function log(message) {
+      const now = new Date();
+      const stamp = now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
+      const entry = { id: instance, stamp, message };
+      entries.unshift(entry);
+      if (entries.length > limit) entries.pop();
+      render(entry);
+      try {
+        localStorage.setItem(key, JSON.stringify(entries));
+      } catch {
+        storageWarning();
+      }
+    }
+
+    document.querySelector('button').onclick = () => {
+      entries = [];
+      list.replaceChildren();
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        storageWarning();
+      }
+    };
+
+    document.addEventListener('DOMContentLoaded', () => log('DOMContentLoaded'));
+    for (const name of ['load', 'pageshow', 'pagehide', 'beforeunload', 'focus', 'blur']) {
+      window.addEventListener(name, event => log(name + (event.persisted ? ' persisted' : '')));
+    }
+    document.addEventListener('visibilitychange', () => log('visibilitychange ' + document.visibilityState));
+
+    const size = () => window.innerWidth + '×' + window.innerHeight;
+    let lastSize = size();
+    let focused = document.hasFocus();
+    log('initial ' + lastSize + ' ' + document.visibilityState);
+    log('hasFocus ' + focused);
+    window.addEventListener('resize', () => log('resize ' + size()));
+    setInterval(() => {
+      const current = size();
+      if (current !== lastSize) {
+        lastSize = current;
+        log('poll ' + current);
+      }
+      const nextFocus = document.hasFocus();
+      if (focused !== nextFocus) {
+        focused = nextFocus;
+        log('hasFocus ' + focused);
+      }
+    }, 250);
+
+    if (window.IntersectionObserver) {
+      new IntersectionObserver(changes => {
+        for (const change of changes) {
+          log('intersection ' + change.isIntersecting + ' ' + Math.round(change.intersectionRatio * 100) + '%');
+        }
+      }, { threshold: [0, 0.25, 0.5, 0.75, 1] }).observe(panel);
+    } else log('IntersectionObserver unavailable');
+
+    if (window.ResizeObserver) {
+      new ResizeObserver(([{ contentRect }]) => {
+        log('ResizeObserver ' + contentRect.width + '×' + contentRect.height);
+      }).observe(panel);
+    } else log('ResizeObserver unavailable');
+
+    let previous = performance.now();
+    function frame(now) {
+      const gap = now - previous;
+      if (gap > 500) log('rAF gap ' + Math.round(gap) + ' ms');
+      previous = now;
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+
+    if (!window.Missive) {
+      document.querySelector('#missing').hidden = false;
+    } else {
+      for (const name of ['change:conversations', 'main_action', 'message_sent', 'change:users']) {
+        try {
+          window.Missive.on(name, ids => {
+            if (name === 'change:conversations') {
+              log(name + ' ' + (Array.isArray(ids) ? ids.length : '?'));
+            } else {
+              log(name);
+            }
+          });
+        } catch {
+          log(name + ' listener failed');
+        }
+      }
+    }
+  </script>
+</body>
+</html>
