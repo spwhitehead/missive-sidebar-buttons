@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Conversation actions</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; color: #202735; background: #fff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px 16px; }
+    main { max-width: 480px; margin: auto; }
+    h1 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: #596476; margin: 0 0 8px; }
+    #subject { font-size: 18px; font-weight: 650; overflow-wrap: anywhere; margin: 0 0 20px; }
+    button { display: block; width: 100%; min-height: 64px; margin: 12px 0; padding: 14px; border: 1px solid #bbc6dc; border-radius: 12px; background: #edf2ff; color: #183775; font: inherit; font-size: 19px; font-weight: 650; cursor: pointer; }
+    #done { background: #e9f6ee; border-color: #a8ceb6; color: #185c35; }
+    button:hover:enabled { filter: brightness(.95); }
+    button:focus-visible { outline: 3px solid #5486eb; outline-offset: 3px; }
+    button:disabled { opacity: .5; cursor: default; }
+    #hint, #status { font-size: 14px; overflow-wrap: anywhere; }
+    #hint { color: #596476; }
+    #status { min-height: 3em; }
+    #status.error { color: #b42318; }
+    @media (prefers-color-scheme: dark) {
+      :root { background: #1b1e24; color: #eef0f6; }
+      h1, #hint { color: #b1bacb; }
+      button { background: #253659; border-color: #53698c; color: #e0eaff; }
+      #done { background: #203e2e; border-color: #4b7d5c; color: #d6f5df; }
+      button:hover:enabled { filter: brightness(1.15); }
+      #status.error { color: #ffaca4; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Conversation actions</h1>
+    <p id="subject">No conversation selected</p>
+    <button id="look" type="button" disabled>👀 Look into it</button>
+    <button id="done" type="button" disabled>✅ Done</button>
+    <p id="hint">Open this inside Missive</p>
+    <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
+    <noscript>Enable JavaScript to use these buttons inside Missive.</noscript>
+  </main>
+  <script src="https://integrations.missiveapp.com/missive.js"></script>
+  <script>
+    (() => {
+      'use strict';
+      const LABELS = {
+        look: '26509ba7-95df-40d4-819a-28f2474bc52c',
+        done: '508a15c7-fd60-4a20-8133-16a338eb7409'
+      };
+      const subject = document.getElementById('subject');
+      const hint = document.getElementById('hint');
+      const status = document.getElementById('status');
+      const buttons = [document.getElementById('look'), document.getElementById('done')];
+      let generation = 0;
+      let ready = false;
+      let busy = false;
+      function renderButtons() {
+        buttons.forEach(button => { button.disabled = !ready || busy; });
+      }
+      function showStatus(message, error = false) {
+        status.textContent = message;
+        status.className = error ? 'error' : '';
+      }
+      function showError(error) {
+        showStatus(error && error.message ? error.message : String(error), true);
+      }
+      if (!window.Missive || window.self === window.top) return;
+      const Missive = window.Missive;
+      async function selectionChanged(ids) {
+        const version = ++generation;
+        ready = false;
+        busy = false;
+        renderButtons();
+        showStatus('');
+        subject.textContent = 'No conversation selected';
+        if (!Array.isArray(ids) || ids.length === 0) {
+          hint.textContent = 'Select a conversation to continue.';
+          return;
+        }
+        if (ids.length !== 1) {
+          subject.textContent = 'Multiple conversations selected';
+          hint.textContent = 'Select just one conversation to continue.';
+          return;
+        }
+        subject.textContent = 'Loading conversation…';
+        hint.textContent = 'Loading…';
+        try {
+          const conversations = await Missive.fetchConversations(ids);
+          if (version !== generation) return;
+          if (!Array.isArray(conversations) || conversations.length !== 1 || conversations[0].id !== ids[0]) {
+            throw new Error('Could not load this conversation. Select it again to retry.');
+          }
+          subject.textContent = conversations[0].subject || '(No subject)';
+          hint.textContent = 'Adds a shared label to this conversation.';
+          ready = true;
+        } catch (error) {
+          if (version !== generation) return;
+          subject.textContent = 'Conversation unavailable';
+          hint.textContent = 'Select the conversation again to retry.';
+          showError(error);
+        }
+        renderButtons();
+      }
+      async function mark(kind) {
+        if (!ready || busy) return;
+        const version = generation;
+        busy = true;
+        renderButtons();
+        showStatus('');
+        try {
+          // Current-selection API: dispatch immediately, without an intervening fetch.
+          // The documented API provides no persisted-write acknowledgement.
+          await Missive.addLabels([LABELS[kind]]);
+          if (version !== generation) return;
+          showStatus(kind === 'look'
+            ? 'Marked 👀. Agent will pick it up within ~1 min'
+            : 'Marked done ✅');
+        } catch (error) {
+          if (version === generation) showError(error);
+        } finally {
+          if (version === generation) {
+            busy = false;
+            renderButtons();
+          }
+        }
+      }
+      buttons.forEach(button => button.addEventListener('click', () => mark(button.id)));
+      hint.textContent = 'Select a conversation to continue.';
+      try {
+        Missive.on('change:conversations', selectionChanged, { retroactive: true });
+      } catch (error) {
+        ready = false;
+        renderButtons();
+        showError(error);
+      }
+    })();
+  </script>
+</body>
+</html>
