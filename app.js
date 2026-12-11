@@ -9,113 +9,166 @@
   const status = document.getElementById('status');
   const buttons = [...document.querySelectorAll('button')];
   const single = buttons.length === 1;
+  const button = buttons[0];
+  const initialLabel = button.textContent;
+  if (!window.Missive || window.self === window.top) return;
+  const Missive = window.Missive;
+  const observe = single && !!window.IntersectionObserver;
+  let visible = !observe;
+  let hiddenAt;
+  let openTimer;
   let closeTimer;
-  let generation = 0;
-  let ready = false;
-  let busy = false;
+  let subjectTimer;
+  let selection;
+  let action;
+
   function renderButtons() {
-    buttons.forEach(button => { button.disabled = !ready || busy; });
+    const enabled = visible && !openTimer && !action && selection?.ready;
+    buttons.forEach(item => { item.disabled = !enabled; });
   }
   function showStatus(message, error = false) {
     status.textContent = message;
     status.className = error ? 'error' : '';
   }
-  function showError(error) {
-    showStatus(error && error.message ? error.message : String(error), true);
-  }
-  if (!window.Missive || window.self === window.top) return;
-  const Missive = window.Missive;
-  async function selectionChanged(ids) {
+  function resetAction() {
     clearTimeout(closeTimer);
-    const version = ++generation;
-    subject.hidden = false;
-    hint.hidden = false;
-    ready = false;
-    busy = false;
-    renderButtons();
+    action = undefined;
+    subject.hidden = hint.hidden = false;
     showStatus('');
-    subject.textContent = 'No conversation selected';
-    if (!Array.isArray(ids) || ids.length === 0) {
-      hint.textContent = 'Select a conversation to continue.';
-      return;
+  }
+  function confirmation() {
+    const title = selection.title || 'this conversation';
+    showStatus(button.id === 'look'
+      ? `👀 Marked: ${title}. Agent picks it up within ~1 min`
+      : `✅ Done: ${title}`);
+  }
+
+  async function selectionChanged(ids) {
+    const id = Array.isArray(ids) && ids.length === 1 && ids[0];
+    if (single && id && selection?.id === id) return;
+    if (single && visible && selection && !openTimer) {
+      button.textContent = button.id === 'look' ? '👀 Mark this one' : '✅ Mark this one';
     }
-    if (ids.length !== 1) {
-      subject.textContent = 'Multiple conversations selected';
+    resetAction();
+    clearTimeout(subjectTimer);
+    const current = selection = { id, ready: false };
+    renderButtons();
+    if (!id) {
+      const multiple = Array.isArray(ids) && ids.length > 1;
+      subject.textContent = multiple ? 'Multiple conversations selected' : 'No conversation selected';
       hint.textContent = 'Select just one conversation to continue.';
       return;
     }
     subject.textContent = 'Loading conversation…';
-    hint.textContent = 'Loading…';
-    try {
-      const conversations = await Missive.fetchConversations(ids);
-      if (version !== generation) return;
-      if (!Array.isArray(conversations) || conversations.length !== 1 || conversations[0].id !== ids[0]) {
-        throw new Error('Could not load this conversation. Select it again to retry.');
-      }
-      subject.textContent = conversations[0].subject || '(No subject)';
-      hint.textContent = 'Adds a shared label to this conversation.';
-      hint.hidden = single;
-      ready = true;
-    } catch (error) {
-      if (version !== generation) return;
-      subject.textContent = 'Conversation unavailable';
-      hint.textContent = 'Select the conversation again to retry.';
-      showError(error);
+    hint.textContent = single ? 'Tip: next time, just click the icon.' : 'Loading…';
+    if (single) {
+      subjectTimer = setTimeout(() => {
+        current.ready = true;
+        subject.textContent = current.title || 'Selected conversation';
+        renderButtons();
+      }, 1000);
     }
+    try {
+      const conversations = await Missive.fetchConversations([id]);
+      if (selection !== current) return;
+      if (!Array.isArray(conversations) || conversations.length !== 1 || conversations[0]?.id !== id) {
+        throw new Error('Could not load this conversation.');
+      }
+      current.title = conversations[0].subject || '(No subject)';
+      subject.textContent = current.title;
+      if (!single) hint.textContent = 'Adds a shared label to this conversation.';
+      if (action?.sent) confirmation();
+      current.ready = true;
+    } catch (error) {
+      if (selection !== current) return;
+      subject.textContent = 'Conversation unavailable';
+      if (single) current.ready = true;
+      else {
+        hint.textContent = 'Select the conversation again to retry.';
+        showStatus(error.message || String(error), true);
+      }
+    }
+    clearTimeout(subjectTimer);
     renderButtons();
   }
-  async function mark(kind) {
-    if (!ready || busy) return;
-    clearTimeout(closeTimer);
-    subject.hidden = false;
-    const version = generation;
-    busy = true;
+
+  async function mark(kind, automatic = false) {
+    if (!visible || action || openTimer || !selection?.id || (!automatic && !selection.ready)) return;
+    const pending = action = { sent: false };
     renderButtons();
     showStatus('');
     try {
-      // Current-selection API: dispatch immediately, without an intervening fetch.
-      // The documented API provides no persisted-write acknowledgement.
+      // Dispatch against Missive's current selection before awaiting anything.
       await Missive.addLabels([LABELS[kind]]);
-      if (version !== generation) return;
-      if (single) {
-        subject.hidden = true;
-        const title = subject.textContent;
+      if (action !== pending) return;
+      if (!single) {
         showStatus(kind === 'look'
-          ? `👀 Marked: ${title}. Agent picks it up within ~1 min`
-          : `✅ Done: ${title}`);
-        if (typeof Missive.closeSelf === 'function') {
-          closeTimer = setTimeout(() => {
-            if (version !== generation) return;
-            try {
-              Missive.closeSelf();
-            } catch {
-              hint.hidden = false;
-              hint.textContent = "Close the sidebar manually.";
-            }
-          }, 1500);
-        }
+          ? 'Marked 👀. Agent will pick it up within ~1 min'
+          : 'Marked done ✅');
+        action = undefined;
+        renderButtons();
         return;
       }
-      showStatus(kind === 'look'
-        ? 'Marked 👀. Agent will pick it up within ~1 min'
-        : 'Marked done ✅');
+      pending.sent = true;
+      subject.hidden = hint.hidden = true;
+      confirmation();
+      closeTimer = setTimeout(async () => {
+        if (action !== pending || !visible) return;
+        try {
+          await Missive.closeSelf();
+        } catch {
+          if (action !== pending) return;
+          hint.hidden = false;
+          hint.textContent = 'Close the sidebar manually.';
+        }
+      }, 1200);
     } catch (error) {
-      if (version === generation) showError(error);
-    } finally {
-      if (version === generation) {
-        busy = false;
-        renderButtons();
-      }
+      if (action !== pending) return;
+      action = undefined;
+      showStatus(error.message || String(error), true);
+      renderButtons();
     }
   }
-  // Missive documents no rail-open event. Only the button can dispatch a write.
-  buttons.forEach(button => button.addEventListener('click', () => mark(button.id)));
+
+  function intersectionChanged(entries) {
+    for (const entry of entries) {
+      const time = entry.time ?? performance.now();
+      if (entry.intersectionRatio === 0) {
+        if (!visible && hiddenAt !== undefined) continue;
+        visible = false;
+        hiddenAt = time;
+        clearTimeout(openTimer);
+        openTimer = undefined;
+      } else if (!visible) {
+        visible = true;
+        // First visible observation may be a restored panel. Ignore short occlusions.
+        if (hiddenAt !== undefined && time - hiddenAt >= 150) {
+          resetAction();
+          button.textContent = initialLabel;
+          if (selection?.id) hint.textContent = 'Tip: next time, just click the icon.';
+          openTimer = setTimeout(() => {
+            openTimer = undefined;
+            renderButtons();
+            mark(button.id, true);
+          }, 300);
+        }
+      }
+    }
+    renderButtons();
+  }
+
+  buttons.forEach(item => item.addEventListener('click', () => mark(item.id)));
   hint.textContent = 'Select a conversation to continue.';
   try {
     Missive.on('change:conversations', selectionChanged, { retroactive: true });
+    if (observe) {
+      new window.IntersectionObserver(intersectionChanged, {
+        threshold: [0, Number.EPSILON]
+      }).observe(document.body);
+    }
   } catch (error) {
-    ready = false;
+    visible = false;
     renderButtons();
-    showError(error);
+    showStatus(error.message || String(error), true);
   }
 })();

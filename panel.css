@@ -21,6 +21,7 @@ button:disabled { opacity: .5; cursor: default; }
   button:hover:enabled { filter: brightness(1.15); }
   #status.error { color: #ffaca4; }
 }
+body.single { min-height: 100vh; }
 .single button { margin-top: 0; min-height: 88px; background: #004247; color: white; border-color: #13837e; }
 .single button:hover:enabled { background: #005d5e; }
 .single #status { font-size: 16px; font-weight: 600; }

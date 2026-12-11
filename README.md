@@ -1,8 +1,8 @@
 # Missive conversation labels
 
-Open the 👀 or ✅ integration, check the subject, then press **Mark this one**. Each panel has one large button. It sends the label command and asks Missive to close the sidebar about 1.5 seconds later. Switching conversations cancels the pending close and requires another click.
+Select one conversation and open 👀 or ✅. If the panel was already visible when it loaded, press **👀 Mark this conversation** or **✅ Mark done**. On subsequent opens, the icon alone applies the label. The panel shows confirmation and asks Missive to close about 1.2 seconds later.
 
-**The rail icon alone cannot safely apply a label.** Missive's [JavaScript API](https://missiveapp.com/docs/developers/ui-iframe-integrations/javascript-api) documents no event that identifies a rail click. Loading a page or receiving a selection update never writes a label. See [research and checks](result.md).
+The panel infers an open from the iframe becoming visible after at least 150 ms hidden. It waits 300 ms for queued selection updates and uses the latest selection. A visibility change for another reason can also trigger a write. A freshly reloaded visible panel or a browser without IntersectionObserver requires a button click. See [implementation and checks](result.md).
 
 ## Install after publishing
 
@@ -17,7 +17,7 @@ The existing two-button panel remains available at the site root. It stays open 
 
 ## Behavior
 
-Select exactly one conversation. The button enables once its subject loads. Both actions only add labels. Done leaves Look into it in place. Ensure users have access to the shared labels configured in `app.js`.
+With zero or multiple conversations selected, the panel stays open and asks for one. Switching conversations after the 300 ms window cancels any pending close and requires **Mark this one**. Subject loading runs independently of automatic labeling. If the subject is slow, confirmation initially says “this conversation”. Both actions only add labels. Done leaves Look into it in place. Ensure users have access to the shared labels configured in `app.js`.
 
 | Action | Shared label ID |
 | --- | --- |
